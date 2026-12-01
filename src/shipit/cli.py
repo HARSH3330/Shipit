@@ -105,11 +105,11 @@ def _restore_branch(repo: Path, original: str, runner: Runner, ui: UI,
     """Switch back to the user's branch, or to the recorded commit when HEAD was detached
     (plain `git switch`, never forced: local changes or commits on the shipit/* branch are
     kept, never discarded)."""
+    argv = ["git", "switch", "--detach", original] if detached else ["git", "switch", original]
     try:
         cur = runner.run(["git", "branch", "--show-current"], cwd=repo, timeout=30).stdout.strip()
         if not cur or cur == original:
             return
-        argv = ["git", "switch", "--detach", original] if detached else ["git", "switch", original]
         res = runner.run(argv, cwd=repo, timeout=30)
         if res.returncode != 0:
             ui.line("warn", f"could not switch back to `{original}` (still on `{cur}`): "

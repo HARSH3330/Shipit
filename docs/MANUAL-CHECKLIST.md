@@ -87,6 +87,9 @@ real PR-open time adds git push + `gh pr create`. `summary.json` itself holds to
   19.2 s, 15.9 s, 12.8 s, 12.0 s). The unit suite without it was the ~8 s above. Not faked: either exclude `tests/e2e` from the
   default run (e.g. a marker / `--ignore=tests/e2e`) for NFR-10, or accept that NFR-10 applies to the unit suite only; needs a
   decision (owner of tests/e2e / pytest config).
+- RESOLVED 2026-12-01: `pyproject.toml` already has `addopts = "-q -m 'not e2e'"`, so default `pytest` skips the e2e tests
+  (run them with `pytest -m e2e`). Measured: 272 passed, 2 skipped, 12 deselected in 6.46 s (wall 7.9 s): PASS (< 10 s).
+  `ruff check .` clean; `allow-all`/`yolo` in `src/`: 0 matches. [NFR-10, NFR-3]
 
 ## FR-23 pipeline preview
 `file://` is blocked in the Playwright browser tools, so the generated `.shipit/pipeline.html` (self-contained SVG, no external

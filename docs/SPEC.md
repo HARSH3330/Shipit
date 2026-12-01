@@ -142,7 +142,7 @@ Repos (personal, public, dummy code): `demo-py-fastapi`, `demo-next-app`, `demo-
 - [ ] Manual checklist M1-M8 and M10 (DESIGN Â§12) ticked; M9 and M11 if SHOULD shipped.
 - [ ] Real PRs opened and green on both good demo repos; `git log origin/main` unchanged on all three.
 - [ ] If SHOULD shipped: `demo-py-broken` heals on attempt 1 and `--max-heal 0` posts a diagnosis.
-- [ ] No `allow-all`/`yolo` in `src/` (NFR-3); redaction test passes (NFR-2).
+- [x] No `allow-all`/`yolo` in `src/` (NFR-3); redaction test passes (NFR-2). (verified 2026-12-01: 0 matches, pytest 272 passed)
 - [ ] README quickstart, `docs/DEMO.md` with the 3-minute script, backup video saved.
 - [ ] Every commit message and PR references FR/NFR IDs.
 - [ ] Submitted before 16:30.

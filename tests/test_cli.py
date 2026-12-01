@@ -277,6 +277,17 @@ def test_detached_head_restored_by_sha(pyrepo, pipeline):
     assert ["git", "switch", "--detach", "deadbeef"] in runner.calls
 
 
+def test_restore_branch_survives_timeout(tmp_path):
+    import subprocess
+
+    class Boom:
+        def run(self, *a, **k):
+            raise subprocess.TimeoutExpired("git", 30)
+
+    ui = UI(no_color=True)
+    cli._restore_branch(tmp_path, "develop", Boom(), ui)  # must not raise UnboundLocalError
+
+
 def test_ship_gets_run_start_time(pyrepo, pipeline, monkeypatch):
     seen = {}
     real = cli.ship

@@ -145,3 +145,9 @@ Command: `shipit run --repo ..\demo-repos\demo-next-app --deploy --auto-merge --
 | Timings | total 4m 25s (LIVE block), time to green 4m 28s, deploy 48 s |
 | Graph | Layer 3 `[CD: deploy]` shown as separate CD stage |
 Notes: `demo\reset.ps1` preview crashes on a repo with zero PRs (null `headRefName`); not run with -Confirm. demo-next-app was already clean before the run.
+
+## Known issues (not fixed, feature freeze)
+- `demo\reset.ps1` crashes when a repo has zero open PRs: `$_.headRefName.StartsWith` on a null entry (reset.ps1 line ~83, preview and -Confirm).
+- `demo\reset.ps1 -Confirm` also aborts in Windows PowerShell 5.1 right after `gh pr close`, because `gh` writes its success line to stderr and `$ErrorActionPreference = "Stop"` turns it into an error. The PR is closed but the branch deletes and fast-forward do not run.
+- Workaround used on 2026-12-01 (demo-py-fastapi, demo-py-broken only): run the script with a temp `-Root` of junctions to limit repos, then finish by hand: `git push origin --delete refs/heads/shipit/<branch>`, `git branch -D shipit/<branch>`, `git merge --ff-only origin/main`. Verified: no open PRs, main unchanged (fastapi `a34f2da`, broken `fb0ed81`), `shipit doctor` on demo-py-broken 6/6 ok.
+- demo-next-app was deliberately left as is (PR #1 merged, site live at https://harsh3330.github.io/demo-next-app/).

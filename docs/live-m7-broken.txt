@@ -1,0 +1,27 @@
+﻿[1/8] Preflight
+  ✔ checks passed
+[2/8] Detect stack
+  ✔ python / pip
+[3/8] Plan pipeline
+  ✔ planned by copilot
+[4/8] Visualise
+Layer 1: [lint]  [test]
+Dependencies: none (all stages run in parallel)
+  ✔ .shipit/pipeline.md
+[5/8] Generate and validate
+  ✔ actionlint clean 1.7.12
+Token meter
+  Whole-repo context (est.)          205 tok   11 files   [git ls-files, no lockfiles]
+  ShipIt payload (est.)              188 tok   profile + instructions   ->  8.3% less repo context
+  Copilot billed (measured)       16,079 in · 969 out   2 calls · claude-haiku-5.5
+[6/8] Confirm
+  ✔ confirmed
+[7/8] Ship
+  ✔ https://github.com/HARSH3330/demo-py-broken/pull/1
+[8/8] Watch CI
+run 46594441065: in_progress
+run 46594441065: in_progress
+run 46594441065: completed
+  ✖ conclusion failure
+ci-fixer proposing patch (attempt 1/3)
+Summary   time to green 2 m 05 s · auto-fixes 1 · PR #1 · main untouched

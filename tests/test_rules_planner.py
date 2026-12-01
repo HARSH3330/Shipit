@@ -14,7 +14,7 @@ def py_profile(**kw) -> Profile:
         "language": Language(name="python", version="3.11", version_source=".python-version"),
         "package_manager": "pip", "dependency_files": ["requirements.txt"],
         "install_cmd": "python -m pip install -r requirements.txt",
-        "commands": Commands(lint="ruff check .", test="pytest -q")}
+        "commands": Commands(lint="ruff check .", test="python -m pytest -q")}
     return Profile(**{**base, **kw})
 
 
@@ -49,7 +49,7 @@ def test_node_build_needs_lint_and_test():
 
 def test_docker_last_and_secrets_by_name():
     p = py_profile(has_dockerfile=True, required_secrets=[{"name": "API_KEY", "source": "a.py"}],
-                   commands=Commands(lint="ruff check .", test="pytest -q", typecheck="mypy ."))
+                   commands=Commands(lint="ruff check .", test="python -m pytest -q", typecheck="mypy ."))
     spec, pr = rules_plan(p)
     assert semantic_errors(spec, p) == []
     docker = spec.stages[-1]

@@ -2,7 +2,7 @@
 
 **One command from repo to green CI.** ShipIt detects your stack, plans a pipeline, shows it as a graph, generates and lints a GitHub Actions workflow, opens a PR, then watches the run and fixes CI-only failures (max 3 attempts) without ever touching `main`.
 
-> **Status:** the CLI is wired: `shipit run`, `shipit detect` and `shipit doctor` work end to end (`src/shipit/cli.py`). Verified live on 3 private demo repos up to PR creation, run discovery and the give-up comment (`docs/E2E-REPORT.md`). **Not verified live: a green CI run and ci-fixer healing**, because an enterprise policy disables GitHub-hosted runners on those repos (`docs/REHEARSAL.md`). Healing is covered by tests with fakes only.
+> **Status:** the CLI is wired: `shipit run`, `shipit detect` and `shipit doctor` work end to end (`src/shipit/cli.py`). Verified live on the personal account `HARSH3330` (`docs/LIVE-RESULTS.md`, 2026-12-01): M5 (`demo-py-fastapi`) and M7 (`demo-py-broken`) went red, the Copilot ci-fixer healed them and CI went green (time to green 1 m 54 s and 2 m 05 s; `main` unchanged). The earlier enterprise-account runs (`docs/E2E-REPORT.md`) were blocked by disabled hosted runners. **CD (`--deploy`, `--auto-merge`, `deploy-status`): implemented per SPEC FR-29..31; live verification pending** (not verified live until `docs/LIVE-RESULTS.md` says so).
 
 Supported stacks: Python (pip) and Next.js/Node (npm). Monorepos, pnpm, yarn, poetry and uv are out of scope and exit 4.
 
@@ -35,6 +35,8 @@ All commands accept `--repo PATH` (default: current directory).
 | `--max-heal N` | Heal attempts, 0-3 (clamped to 3). Default 3. |
 | `--no-watch` | Stop after the PR is opened. |
 | `--yes` | Skip the "Proceed?" confirmation. Without a TTY, `--yes` is required (otherwise exit 2). |
+| `--deploy` | Next.js only, default OFF (FR-29). Adds a `deploy` job (GitHub Pages) to the workflow; other stacks print "CD not supported for this stack yet, running CI only". |
+| `--auto-merge` | Default OFF, requires `--deploy` (else exit 2). After green CI, merges the guarded PR (FR-30), then watches the deploy and prints the LIVE block. |
 | `--stack python\|node` | Pick a stack in a polyglot repo. |
 | `--base BRANCH` | PR base branch (default: the repo's default branch). |
 | `--plan-model M` / `--fix-model M` | Model for the planner / fixer agent. |
@@ -67,8 +69,31 @@ Right after preflight (before detect and Copilot, so no tokens are spent) ShipIt
 ### When CI is red
 On failure the PR gets one "could not get CI green" comment with the run URL and, when the job never started a step (e.g. hosted runners disabled), the GitHub check-run annotation message. Exit code 3.
 
+## CI + CD (Next.js, GitHub Pages)
+Status: implemented per SPEC FR-29..31 (US9); live verification pending.
+
+```powershell
+shipit run --repo ..\demo-next-app --deploy --auto-merge --yes
+```
+Flow: PR -> CI green -> guarded auto-merge -> GitHub Pages deploy -> LIVE URL. Without `--deploy` nothing changes (output is byte-identical to CI-only).
+
+- `--deploy` adds a `deploy` job to `ci.yml` (push to the default branch only, never on PRs; shown as a separate "CD" stage in the graph and PR body).
+- `--auto-merge` (needs `--deploy`) merges only if all checks are green, guards passed, no NEEDS_HUMAN, the PR is mergeable and its base is the default branch. It asks "Merge and deploy? [y/N]" unless `--yes`. Merge is `gh pr merge <n> --squash --delete-branch`.
+- ShipIt then finds and watches the deploy run for the merge commit and polls the Pages URL (up to 120 s) until `#commit-sha` shows the merge commit's short SHA. Output:
+```
+🚀 LIVE: <url>
+   commit <short sha> · deploy <Xs> · total <Ym Zs>
+```
+If the SHA is not seen in time it prints the URL with "deploy finished, CDN still updating" (exit 0). The URL is added to the summary line and posted as a comment on the merged PR.
+- Manual-merge flow: after you merge the PR yourself, run `shipit deploy-status --repo PATH`. It finds the latest deploy run on the default branch, watches it, verifies the SHA and prints the same LIVE block. It never merges, pushes or changes anything on GitHub.
+
+Exit codes for CD: `2` `--auto-merge` without `--deploy`; `3` a merge condition failed (the failing condition is printed, nothing is merged) or the deploy run failed (failing step's redacted log excerpt printed); `130` you answered `n` at the merge prompt.
+
+Requirements and limits: Next.js only (Python prints "CD not supported" and runs CI only); GitHub Pages must be enabled in the repo with source **GitHub Actions** (Settings > Pages); deploy failures are not healed.
+
 ## Safety model
-- **Never `main`.** ShipIt pushes only to `shipit/add-ci-<UTC>` branches (push guard in code) and every change goes through a PR you review.
+- **Never pushes directly to `main`.** ShipIt pushes only to `shipit/add-ci-<UTC>` branches (push guard in code). Code reaches `main` only through a green, guarded PR, merged by a human by default or by ShipIt only with `--auto-merge`.
+- **No deploy healing.** A failed deploy is reported (exit 3), never auto-fixed.
 - **Idempotent.** If an open ShipIt PR exists, ShipIt prints its URL and creates nothing. An existing `ci.yml` is never overwritten (`shipit-ci.yml` is written instead).
 - **Fail early, change nothing.** Dirty tree, missing `gh` scope or missing `actionlint` exit 2 before any change; unsupported repos exit 4.
 - **Validated output.** Workflows are rendered from templates (not by an LLM) and must pass `actionlint` plus static safety checks before any git write.

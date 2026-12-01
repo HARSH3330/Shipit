@@ -22,7 +22,7 @@ _SECRET_RE = re.compile(
     r"|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"
     r"|(?i:authorization)\s*[=:]\s*(?i:basic|bearer)\s+[A-Za-z0-9._~+/=-]+"
     r"|(?i:\b(?:basic|bearer))\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}"
-    r"|(?i:\b(?!secrets\b)[\w.-]*(?:token|secret|password|passwd|api[_-]?key|authorization)[\w.-]*)"
+    r"|(?i:(?<![\w.-])(?!secrets\b|id-token\b)[\w.-]*(?:token|secret|password|passwd|api[_-]?key|authorization)[\w.-]*)"
     r"\s*[=:]\s*\S+",
     re.DOTALL,
 )

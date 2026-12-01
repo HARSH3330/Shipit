@@ -101,12 +101,15 @@ def commit_message(pr: PRText, profile: Profile, spec: Spec, *, actionlint_versi
 
 def build_pr_body(profile: Profile, spec: Spec, pr: PRText, mermaid: str,
                   tokens_line: str = "n/a", actionlint_version: str = "",
-                  time_to_pr_s: float = 0.0) -> str:
+                  time_to_pr_s: float = 0.0, *, deploy: bool = False,
+                  pages_url: str | None = None) -> str:
     """FR-11/NFR-6: summary, Mermaid graph, stage table, secret names, token and time-to-PR
-    lines (CI has not run at ship time, so no time-to-green claim), review checklist."""
+    lines (CI has not run at ship time, so no time-to-green claim), review checklist.
+    FR-29: with deploy and a pages_url, says where the merge will deploy."""
     return render("pr_body.md.j2", profile=profile, spec=spec, pr=pr, mermaid=mermaid,
                   tokens_line=tokens_line, shipit_version=__version__,
-                  actionlint_version=actionlint_version, time_to_pr_s=f"{time_to_pr_s:.0f}")
+                  actionlint_version=actionlint_version, time_to_pr_s=f"{time_to_pr_s:.0f}",
+                  pages_url=pages_url if deploy and pages_url else "")
 
 
 def _ensure_shipit_excluded(repo: Path) -> None:
@@ -171,7 +174,8 @@ def planned_commands(branch: str, base: str, workflow_rel: str, title: str) -> l
 def ship(repo: Path, profile: Profile, spec: Spec, pr: PRText, workflow_file: Path,
          mermaid: str, tokens_line: str, runner: Runner, default_branch: str, *,
          dry_run: bool = False, actionlint_version: str = "",
-         now: datetime | None = None, started_at: float | None = None) -> ShipResult:
+         now: datetime | None = None, started_at: float | None = None,
+         deploy: bool = False, pages_url: str | None = None) -> ShipResult:
     """FR-11/FR-12/NFR-1. Re-checks the tree, refuses protected branches, stages only
     `workflow_file`, pushes with an explicit refspec and opens the PR. `dry_run` prints the
     planned commands and runs nothing. An open shipit/* PR short-circuits (FR-12)."""
@@ -234,7 +238,8 @@ def ship(repo: Path, profile: Profile, spec: Spec, pr: PRText, workflow_file: Pa
         encoding="utf-8")
     (out / "pr-body.md").write_text(
         build_pr_body(profile, spec, pr, mermaid, tokens_line, actionlint_version,
-                      time.monotonic() - (started_at if started_at is not None else t0)),
+                      time.monotonic() - (started_at if started_at is not None else t0),
+                      deploy=deploy, pages_url=pages_url),
         encoding="utf-8")
     _git(runner, repo, "commit", "-F", str(out / "commit-msg.txt"))
     sha = _git(runner, repo, "rev-parse", "HEAD").stdout.strip()

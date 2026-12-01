@@ -1,6 +1,10 @@
 ## 🚢 ShipIt: CI pipeline for `{{ profile.repo_name }}`
 
 {{ pr.summary }}
+{% if pages_url %}
+
+After merge, this deploys to {{ pages_url }}
+{% endif %}
 
 ### Pipeline
 ```mermaid

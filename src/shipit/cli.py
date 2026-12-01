@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from shipit import __version__, config, masking
+from shipit import __version__, config, deploy, masking
 from shipit.copilot_client import CopilotClient
 from shipit.detector import detect, write_profile
 from shipit.errors import AbortedError, PreflightError, ShipItError
 from shipit.generator import render_workflow, workflow_path, write_workflow
-from shipit.models import HealContext, HealOutcome
+from shipit.models import HealContext, HealOutcome, cd_supported, pages_url
 from shipit.planner import plan
 from shipit.preflight import run_preflight
 from shipit.runner import Runner
@@ -38,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="shipit", description="One command from repo to green CI.")
     p.add_argument("--version", action="version", version=f"shipit {__version__}")
     sub = p.add_subparsers(dest="command")
-    for name in ("run", "detect", "doctor"):
+    for name in ("run", "detect", "doctor", "deploy-status"):
         sp = sub.add_parser(name)
         sp.add_argument("--repo", default=".")
     run = sub.choices["run"]
@@ -54,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--fix-model")
     run.add_argument("--verbose", action="store_true")
     run.add_argument("--no-color", action="store_true")
+    run.add_argument("--deploy", action="store_true")
+    run.add_argument("--auto-merge", action="store_true")
     return p
 
 
@@ -85,6 +88,8 @@ def cmd_doctor(args: argparse.Namespace, ui: UI, runner: Runner) -> int:
 
 
 def cmd_run(args: argparse.Namespace, ui: UI, runner: Runner) -> int:
+    if args.auto_merge and not args.deploy:  # FR-30: before any change or side effect
+        raise PreflightError("--auto-merge requires --deploy", hint="re-run with --deploy")
     repo = Path(args.repo).resolve()
     state = RunState(repo)
     state.update(dry_run=bool(args.dry_run))
@@ -133,6 +138,8 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
     shipit_dir = repo / config.SHIPIT_DIR
     dry = args.dry_run
     total = 6 if dry else 8
+    if args.auto_merge and not dry:
+        total += 3
 
     state.update(stage="preflight")
     with ui.step(1, total, "Preflight") as s:
@@ -173,18 +180,31 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
         masking.exclude_shipit_dir(repo)
         s.ok(f"{profile.stack} / {profile.package_manager}")
     _log(repo, "detect", stack=profile.stack)
+    deploy_on = bool(args.deploy)
+    if deploy_on and not cd_supported(profile.stack, profile.framework):
+        ui.info("CD not supported for this stack yet, running CI only")
+        deploy_on = False
+    site_url = _pages_url_from_origin(repo, runner) if deploy_on else None
+    auto_merge = bool(args.auto_merge) and deploy_on
 
     state.update(stage="plan", stack=profile.stack)
     use_ai = report.ai_available and not args.offline_agent
     client = CopilotClient(runner, repo, ASSETS_ROOT, shipit_dir) if use_ai else None
     with ui.step(3, total, "Plan pipeline") as s:
-        result = plan(profile, client, offline=not use_ai, model=args.plan_model)
+        result = plan(profile, client, offline=not use_ai, model=args.plan_model,
+                      **({"deploy": True} if deploy_on else {}))
         spec, pr = result.spec, result.pr
         masking.write_artifact(repo, "pipeline.spec.json", spec.model_dump_json(indent=2))
         s.ok(f"planned by {result.source}")
         if result.fallback_reason:
             s.warn(result.fallback_reason)
     _log(repo, "plan", source=result.source)
+    if deploy_on and not any(s.cd or s.kind == "deploy" for s in spec.stages):
+        if auto_merge:  # nothing has changed yet: fail before shipping
+            raise ShipItError("CD not possible: no build stage",
+                              hint="add a build script, or re-run without --auto-merge")
+        ui.info("CD not possible: no build stage, running CI only")
+        deploy_on = False
 
     state.update(stage="visualise", planner=result.source)
     with ui.step(4, total, "Visualise") as s:
@@ -194,7 +214,8 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
 
     state.update(stage="validate")
     with ui.step(5, total, "Generate and validate") as s:
-        generated = masking.write_artifact(repo, "ci.generated.yml", render_workflow(spec, profile))
+        rendered = render_workflow(spec, profile, **({"deploy": True} if deploy_on else {}))
+        generated = masking.write_artifact(repo, "ci.generated.yml", rendered)
         lint = validate_workflow(generated, runner)
         s.ok(f"actionlint clean {lint.actionlint_version}".strip())
     _log(repo, "validate", ok=True)
@@ -210,7 +231,7 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
     if dry:
         # real workflow path so the printed `git add` matches a real run; nothing is written
         sres = ship(repo, profile, spec, pr, workflow_path(repo, profile), mermaid, tokens_line,
-                    runner, base, dry_run=True)
+                    runner, base, dry_run=True, **_deploy_kwargs(deploy_on, site_url))
         ui.line("ok", "dry-run: commands that would run")
         for cmd in sres.commands:
             ui.info(cmd)
@@ -235,7 +256,8 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
         try:
             sres = ship(repo, profile, spec, pr, workflow, mermaid, tokens_line, runner,
                         base, actionlint_version=lint.actionlint_version,
-                        started_at=start + prompt_wait)  # run start minus the prompt wait
+                        started_at=start + prompt_wait,  # run start minus the prompt wait
+                        **_deploy_kwargs(deploy_on, site_url))
         except BaseException:
             _remove_if_untracked(repo, wf_target, runner)
             raise
@@ -255,6 +277,11 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
     cap = 0 if args.no_heal else max(0, min(args.max_heal, config.MAX_HEAL))
     fixes = 0
     run_url = ""
+    needs_human = False
+    guards_ok = True
+    green_sha = sres.commit_sha
+    merged: _Live | None = None
+    exit_code: int | None = None
     try:
         with ui.step(8, total, "Watch CI") as s:
             run = find_run(sres.branch, sres.commit_sha, runner, repo=repo)
@@ -276,6 +303,9 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
             outcome = heal(ctx, runner, client, ui)
             fixes = len(outcome.fixes)
             green = outcome.green
+            needs_human = outcome.needs_human
+            guards_ok = not outcome.guard_rejected
+            green_sha = next((f.sha for f in reversed(outcome.fixes) if f.sha), green_sha)
             state.update(heal_attempts=outcome.attempts)
             if green:
                 state.update(timings={"time_to_green_s": round(time.monotonic() - start, 2)})
@@ -293,14 +323,147 @@ def _cmd_run(args: argparse.Namespace, ui: UI, runner: Runner, state: RunState,
                                 runner, shipit_dir, default_branch=base, repo=repo)
         except ShipItError as inner:
             ui.error(inner)
+    if green and auto_merge:
+        merged, exit_code = _merge_and_deploy(ui, runner, state, repo, sres.pr_number, base,
+                                              site_url, guards_ok, needs_human, green_sha, start,
+                                              total)
     _log(repo, "result", green=green, fixes=fixes)
     write_summary(repo, tokens, {"pr": sres.pr_number, "green": green, "auto_fixes": fixes})
     elapsed = time.monotonic() - start
     state.update(stage="done", status="green" if green else "failed", tokens=tokens.to_summary(),
                  timings={"elapsed_s": round(elapsed, 2),
                           "give_up_s": None if green else round(elapsed, 2)})
-    ui.final_summary(elapsed, fixes, sres.pr_number, green)
+    if merged is None:
+        ui.final_summary(elapsed, fixes, sres.pr_number, green)
+    else:
+        ui.final_summary(elapsed, fixes, sres.pr_number, green, live_url=merged.url)
+    if exit_code is not None:
+        return exit_code
     return 0 if green else 3
+
+
+def _deploy_kwargs(deploy_on: bool, site_url: str | None) -> dict:
+    return {"deploy": True, "pages_url": site_url} if deploy_on else {}
+
+
+_REMOTE_RE = re.compile(r"github\.com[:/](?P<owner>[^/\s]+)/(?P<repo>[^/\s]+?)(?:\.git)?/?\s*$")
+
+
+def _pages_url_from_origin(repo: Path, runner: Runner) -> str | None:
+    """Pages URL from the origin remote; local git only, no network (also used by --dry-run)."""
+    try:
+        res = runner.run(["git", "remote", "get-url", "origin"], cwd=repo, timeout=30)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    m = _REMOTE_RE.search(res.stdout.strip()) if res.returncode == 0 else None
+    return pages_url(m.group("owner"), m.group("repo")) if m else None
+
+
+class _Live:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+
+def _watch_deploy(ui: UI, runner: Runner, repo: Path, run_id: int) -> deploy.DeployResult:
+    with ui.status("Deploying") as update:
+        def on_update(info, elapsed: int) -> None:
+            update(f"deploy run {run_id}: {info.status} ({format_duration(elapsed)})")
+        return deploy.watch_deploy_run(runner, repo, run_id, on_update=on_update)
+
+
+def _report_deploy_failure(ui: UI, runner: Runner, repo: Path,
+                           result: deploy.DeployResult) -> None:
+    if result.timed_out:
+        ui.line("fail", "deploy did not finish within the watch limit")
+    else:
+        ui.line("fail", f"deploy {result.conclusion or result.run.status}")
+    try:
+        excerpt = deploy.deploy_failure_excerpt(runner, repo, result.run.run_id)
+        if excerpt:
+            ui.panel(excerpt, "deploy failure")
+    except ShipItError as exc:
+        ui.error(exc)
+
+
+def _verify_and_print(ui: UI, url: str, sha: str, deploy_s: float, total_s: float) -> bool:
+    if deploy.verify_live_sha(url, sha):
+        for line in deploy.format_live_block(url, deploy.short_sha(sha), deploy_s,
+                                             total_s).splitlines():
+            ui.info(line)
+        return True
+    ui.info(f"{url}  deploy finished, CDN still updating")
+    return False
+
+
+def _merge_and_deploy(ui: UI, runner: Runner, state: RunState, repo: Path, pr_number: int,
+                      base: str, site_url: str | None, guards_ok: bool, needs_human: bool,
+                      green_sha: str, start: float, total: int) -> tuple[_Live | None, int]:
+    """FR-30: conditions, confirm, merge via `gh pr merge`, watch deploy, verify live page.
+    Returns (live info or None, exit code). Deploy failures are never healed."""
+    n = total - 2
+    state.update(stage="merge")
+    try:
+        with ui.step(n, total, "Merge") as s:
+            info = deploy.fetch_pr_info(runner, repo, pr_number)
+            checks = info.get("statusCheckRollup") or []
+            reasons = deploy.check_merge_conditions(info, checks, guards_ok, needs_human, base,
+                                                    green_sha)
+            if reasons:
+                for r in reasons:
+                    s.fail(r)
+                state.update(status="merge-blocked", error="; ".join(reasons)[:300])
+                return None, 3
+            if not ui.confirm("Merge and deploy?", default=False):
+                raise AbortedError("declined at Merge and deploy?")
+            sha = deploy.merge_pr(runner, repo, pr_number, green_sha)
+            s.ok(f"merged PR #{pr_number} ({deploy.short_sha(sha)})")
+        state.update(merge_sha=sha)
+        with ui.step(n + 1, total, "Deploy") as s:
+            run = deploy.find_deploy_run(runner, repo, sha, default_branch=base)
+            state.update(deploy_run_id=run.run_id)
+            result = _watch_deploy(ui, runner, repo, run.run_id)
+            state.update(timings={"deploy_s": result.duration_s})
+            if result.conclusion != "success":
+                _report_deploy_failure(ui, runner, repo, result)
+                state.update(status="deploy-failed")
+                return None, 3
+            s.ok(f"deploy succeeded in {format_duration(result.duration_s)}")
+        url = site_url or deploy.get_pages_url(runner, repo)
+        with ui.step(total, total, "Verify live"):
+            live = _verify_and_print(ui, url, sha, result.duration_s, time.monotonic() - start)
+        state.update(live_url=url, status="deployed" if live else "deployed-cdn-pending")
+    except AbortedError:
+        raise
+    except (ShipItError, subprocess.TimeoutExpired, OSError) as exc:
+        ui.error(exc if isinstance(exc, ShipItError) else ShipItError(f"timed out: {exc}"))
+        state.update(status="deploy-failed")
+        return None, 3
+    try:
+        res = runner.run(["gh", "pr", "comment", str(pr_number), "--body",
+                          deploy.merged_comment_text(url, sha)], cwd=repo, timeout=60)
+        if res.returncode != 0:
+            ui.line("warn", "could not comment on the merged PR")
+    except (subprocess.TimeoutExpired, OSError):
+        ui.line("warn", "could not comment on the merged PR")
+    return _Live(url), 0
+
+
+def cmd_deploy_status(args: argparse.Namespace, ui: UI, runner: Runner) -> int:
+    """FR-31: read-only; never merges, pushes or comments."""
+    start = time.monotonic()
+    repo = Path(args.repo).resolve()
+    report = run_preflight(repo, runner, need_github=True, need_ai=False, allow_dirty=True)
+    base = report.default_branch or "main"
+    run = deploy.latest_deploy_run(runner, repo, base)
+    result = _watch_deploy(ui, runner, repo, run.run_id)
+    if result.conclusion != "success":
+        _report_deploy_failure(ui, runner, repo, result)
+        return 3
+    sha = result.run.head_sha or run.head_sha
+    url = _pages_url_from_origin(repo, runner) or deploy.get_pages_url(runner, repo)
+    _verify_and_print(ui, url, sha, result.duration_s, time.monotonic() - start)
+    _log(repo, "deploy-status", run=run.run_id)
+    return 0
 
 
 def _remove_if_untracked(repo: Path, path: Path, runner: Runner) -> None:
@@ -316,7 +479,7 @@ def _remove_if_untracked(repo: Path, path: Path, runner: Runner) -> None:
         pass
 
 
-COMMANDS = ("run", "detect", "doctor")
+COMMANDS = ("run", "detect", "doctor", "deploy-status")
 
 
 def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int:
@@ -331,12 +494,17 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int
     ui = UI(no_color=getattr(args, "no_color", False), verbose=getattr(args, "verbose", False),
             assume_yes=getattr(args, "yes", False))
     repo = Path(args.repo).resolve()
+    if command == "run" and args.auto_merge and not args.deploy:  # FR-30: exit 2, no side effects
+        return ui.error(PreflightError("--auto-merge requires --deploy",
+                                       hint="re-run with --deploy"))
     runner = runner or Runner(repo / config.SHIPIT_DIR)
     try:
         if command == "detect":
             return cmd_detect(args, ui)
         if command == "doctor":
             return cmd_doctor(args, ui, runner)
+        if command == "deploy-status":
+            return cmd_deploy_status(args, ui, runner)
         return cmd_run(args, ui, runner)
     except ShipItError as exc:
         _log(repo, "error", error=str(exc))

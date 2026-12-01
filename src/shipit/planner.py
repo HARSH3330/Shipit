@@ -112,7 +112,19 @@ def _rules_result(profile: Profile, rules_fn: RulesFn | None,
 
 
 def plan(profile: Profile, client: CopilotClient | None, *, offline: bool = False,
-         model: str | None = None, rules_fn: RulesFn | None = None) -> PlanResult:
+         model: str | None = None, rules_fn: RulesFn | None = None,
+         deploy: bool = False) -> PlanResult:
+    """CI plan, plus the CD `deploy` stage when deploy=True on a supported stack (FR-29)."""
+    result = _plan_ci(profile, client, offline=offline, model=model, rules_fn=rules_fn)
+    if deploy:
+        from shipit.rules_planner import add_deploy_stage
+
+        add_deploy_stage(result.spec.stages, profile, True)
+    return result
+
+
+def _plan_ci(profile: Profile, client: CopilotClient | None, *, offline: bool = False,
+             model: str | None = None, rules_fn: RulesFn | None = None) -> PlanResult:
     """offline or no client -> rules planner (FR-5). Copilot unavailable -> rules fallback with
     a reason. Otherwise at most 1 + PLANNER_RETRIES calls (NFR-4); the second failure saves the
     response and raises SpecError."""

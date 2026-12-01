@@ -57,7 +57,7 @@ def test_us1_ac1_python_profile(tmp_path):
     assert (p.language.version, p.language.version_source) == ("3.11", ".python-version")
     assert p.dependency_files == ["requirements.txt", "requirements-dev.txt"]
     assert p.install_cmd == "python -m pip install -r requirements.txt -r requirements-dev.txt"
-    assert p.commands.model_dump() == {"lint": "ruff check .", "test": "pytest -q",
+    assert p.commands.model_dump() == {"lint": "ruff check .", "test": "python -m pytest -q",
                                        "typecheck": None, "build": None}
     assert p.tools_detected == ["fastapi", "pytest", "ruff"]
     assert p.test_dirs == ["tests"] and p.default_branch == "main" and p.required_secrets == []

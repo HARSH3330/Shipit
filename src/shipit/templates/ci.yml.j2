@@ -29,6 +29,42 @@ jobs:
   #   steps:
   #     - name: Health check placeholder
   #       run: << s.commands[0]|yq >>
+<% elif s.cd %>
+  << s.id >>:
+    name: << s|job_name|yq >>
+    if: github.event_name == 'push' && github.ref == 'refs/heads/<< profile.default_branch >>'
+    needs: [<< s.needs|join(', ') >>]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: << actions.checkout >>
+<% set version = versions[0]|yq_str %>
+<% include '_setup_node.yml.j2' %>
+      - name: Install dependencies
+        run: << spec.runtime.install_cmd|yq >>
+      - name: Set build time (IST)
+        run: echo "NEXT_PUBLIC_BUILD_TIME=$(TZ=Asia/Kolkata date +'%Y-%m-%d %H:%M IST')" >> "$GITHUB_ENV"
+      - name: << s.commands[0]|yq >>
+        run: << s.commands[0]|yq >>
+        env:
+          NEXT_PUBLIC_COMMIT_SHA: ${{ github.sha }}
+          NEXT_PUBLIC_BUILD_TIME: ${{ env.NEXT_PUBLIC_BUILD_TIME }}
+      - uses: << actions.configure_pages >>
+      - uses: << actions.upload_pages >>
+        with:
+          path: out
+      - id: deployment
+        uses: << actions.deploy_pages >>
 <% else %>
   << s.id >>:
     name: << s|job_name|yq >>

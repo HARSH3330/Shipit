@@ -15,7 +15,7 @@ description: Best practices for Python CI on GitHub Actions (version matrix, pip
 ## Stages and commands
 - `lint`: `ruff check .` if ruff is detected; else `flake8` if detected; never both.
 - `typecheck`: only if `mypy`/`pyright` is detected and configured; command from the profile.
-- `test`: `pytest -q` (the profile command wins). Use `needs: []` so lint and test run in parallel.
+- `test`: `python -m pytest -q` (the profile command wins). Use `needs: []` so lint and test run in parallel.
 - `build`: only for packages with a build backend (`python -m build`); skip for plain apps.
 - `docker`: only if a Dockerfile exists; `needs` = every non-docker stage.
 

@@ -72,6 +72,16 @@ class Profile(_Strict):
         return len(self.to_json().encode()) <= config.PROFILE_MAX_BYTES
 
 
+def cd_supported(stack: str, framework: str | None = None) -> bool:
+    """FR-29: --deploy (GitHub Pages) is generated for Next.js/Node stacks only."""
+    return stack == "node" and framework in (None, "nextjs")
+
+
+def pages_url(owner: str, repo: str) -> str:
+    """GitHub Pages project URL: https://<owner lower>.github.io/<repo>/ (FR-29)."""
+    return f"https://{owner.lower()}.github.io/{repo}/"
+
+
 class Triggers(_Strict):
     push_branches: list[str] = Field(min_length=1)
     pull_request_branches: list[str] = Field(min_length=1)
@@ -88,11 +98,12 @@ class Runtime(_Strict):
 class Stage(_Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,30}$")
     name: str = Field(max_length=30)
-    kind: Literal["lint", "typecheck", "test",     "build", "docker", "healthcheck"]
+    kind: Literal["lint", "typecheck", "test", "build", "docker", "healthcheck", "deploy"]
     needs: list[str] = []
     matrix: bool = False
     commands: list[str] = Field(min_length=1, max_length=3)
     description: str = Field("", max_length=120)
+    cd: bool = False  # continuous-delivery stage (FR-29), shown apart from CI
 
 
 class Spec(_Strict):
@@ -161,7 +172,9 @@ def semantic_errors(spec: Spec, profile: Profile, *, allow_healthcheck: bool = F
     support = {"lint": profile.commands.lint, "test": profile.commands.test,
                "build": profile.commands.build, "typecheck": profile.commands.typecheck,
                "docker": DOCKER_CMD if profile.has_dockerfile else None,
-               "healthcheck": HEALTH_CMD}
+               "healthcheck": HEALTH_CMD,
+               "deploy": (profile.commands.build
+                          if cd_supported(profile.stack, profile.framework) else None)}
     for i, st in enumerate(spec.stages):
         if st.kind == "healthcheck" and not allow_healthcheck:
             errors.append(f"stages[{i}].kind: healthcheck stage is opt-in only")
@@ -261,6 +274,7 @@ class HealOutcome(BaseModel):
     last_diagnosis: Diagnosis | None = None
     run_url: str = ""
     needs_human: bool = False
+    guard_rejected: bool = False
     reason: str = ""
     log_excerpt: str = ""
     infra_cause: str = ""  # masked annotation text when CI failed for a non-CI-fixable reason

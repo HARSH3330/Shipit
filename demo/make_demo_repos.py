@@ -10,13 +10,13 @@ from pathlib import Path
 
 README = "# {name}\n\nDummy demo repo for ShipIt (Signify GitHub Copilot hackathon). No company code.\n"
 GITIGNORE_PY = ".venv/\n__pycache__/\n.pytest_cache/\n.ruff_cache/\n.shipit/\n"
-GITIGNORE_NODE = "node_modules/\n.next/\n.shipit/\n"
+GITIGNORE_NODE = "node_modules/\n.next/\nout/\n.shipit/\n"
 
 PY_FILES = {
     ".python-version": "3.11\n",
     ".gitignore": GITIGNORE_PY,
     "pyproject.toml": '[tool.ruff]\nline-length = 100\n\n[tool.pytest.ini_options]\n'
-                      'testpaths = ["tests"]\n',
+                      'testpaths = ["tests"]\npythonpath = ["."]\n',
     "requirements.txt": "fastapi==0.115.0\nuvicorn==0.30.6\nPyYAML==6.0.2\n",
     "requirements-dev.txt": "pytest==8.3.3\nruff==0.6.9\nhttpx==0.27.2\n",
     "app/__init__.py": "",
@@ -56,8 +56,19 @@ NODE_FILES = {
     "app/layout.js": 'export const metadata = { title: "demo-next-app" };\n\n'
                      "export default function RootLayout({ children }) {\n  return (\n"
                      '    <html lang="en">\n      <body>{children}</body>\n    </html>\n  );\n}\n',
-    "app/page.js": 'import { greet } from "../lib/greet";\n\n'
-                   'export default function Home() {\n  return <main>{greet("Signify")}</main>;\n}\n',
+    "app/page.js": 'const sha = (process.env.NEXT_PUBLIC_COMMIT_SHA || "local build").slice(0, 7);\n'
+                   'const buildTime = process.env.NEXT_PUBLIC_BUILD_TIME || "local build";\n\n'
+                   'export default function Home() {\n  return (\n'
+                   '    <main style={{ fontFamily: "system-ui, sans-serif", textAlign: "center", '
+                   'padding: "4rem 1rem" }}>\n'
+                   '      <h1 style={{ fontSize: "3.5rem" }}>Deployed by ShipIt ✅</h1>\n'
+                   '      <p>\n        Commit: <code id="commit-sha">{sha}</code>\n      </p>\n'
+                   '      <p>Build time (IST): {buildTime}</p>\n'
+                   '      <p>Repo: demo-next-app</p>\n    </main>\n  );\n}\n',
+    "next.config.js": "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n"
+                      '  output: "export",\n  basePath: "/demo-next-app",\n'
+                      '  assetPrefix: "/demo-next-app/",\n  images: { unoptimized: true },\n'
+                      "  trailingSlash: true,\n};\n\nmodule.exports = nextConfig;\n",
     "lib/greet.js": "function greet(name) {\n  return `Hello, ${name}!`;\n}\n\n"
                     "module.exports = { greet };\n",
     "lib/greet.test.js": 'const { greet } = require("./greet");\n\n'

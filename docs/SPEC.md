@@ -68,6 +68,19 @@ Notation: ACs are the tests. Names: `test_us<N>_ac<M>_*`.
 - AC3 Then the PR body contains the token line; estimates are labelled "est.".
 - AC4 Given `--offline-agent`, Then the billed line says "n/a (offline)".
 
+**US9 (SHOULD): Next.js repo → live public URL (CD).** As a developer I run `shipit run --deploy --auto-merge --yes` and end with a live GitHub Pages link that shows the exact commit that passed CI. Default OFF: without `--deploy`, behaviour and generated output are byte-identical to US2 (apart from the separate Python test-command change `python -m pytest -q`, which touches only the Python goldens).
+- AC1 Given a Next.js repo and `--deploy`, Then `ci.yml` gains a `deploy` job (push to the default branch only, never on PRs, `needs` the CI jobs, Pages permissions, `github-pages` environment, `pages` concurrency) and passes `actionlint`; the Mermaid graph (terminal, `.shipit/pipeline.md`, PR body) shows `deploy` as a separate "CD" stage; the PR body says "After merge, this deploys to <pages url>".
+- AC2 Given a Python repo and `--deploy`, Then ShipIt prints "CD not supported for this stack yet, running CI only" and the output equals the CI-only output.
+- AC3 Given `--auto-merge` without `--deploy`, Then ShipIt exits 2 before any change with a message naming `--deploy`.
+- AC4 Given CI green and every merge condition true (checks green, guards passed, no NEEDS_HUMAN, PR mergeable, base = default branch), When confirmed (`--yes` or answering `y` at "Merge and deploy? [y/N]"), Then ShipIt runs `gh pr merge <n> --squash --delete-branch`. ShipIt never pushes to the default branch; the code reaches it only by merging the PR.
+- AC5 Given ANY merge condition false, Then nothing is merged, ShipIt prints exactly which condition failed and exits 3. Answering `n` at the prompt merges nothing and exits 130.
+- AC6 After the merge, ShipIt finds the deploy run for the merge commit on the default branch, watches it with a spinner and elapsed time, then polls the Pages URL (≤ 120 s) until the element `#commit-sha` contains the merge commit's short SHA, and prints:
+  `🚀 LIVE: <url>` / `   commit <short sha> · deploy <Xs> · total <Ym Zs>`.
+  If the SHA is not seen in time it prints the URL with "deploy finished, CDN still updating" (exit 0).
+- AC7 The LIVE URL is added to the final summary line and posted as a comment on the merged PR.
+- AC8 Given a failed deploy run, Then ShipIt prints the failing step's log excerpt (redacted) and exits 3. Deploy failures are never healed.
+- AC9 Given the manual-merge flow, When I run `shipit deploy-status --repo PATH`, Then ShipIt finds the latest deploy run on the default branch, watches it, verifies the SHA as in AC6, prints the same LIVE block, and merges nothing.
+
 ## 4. Functional requirements
 Each is testable. Priority matches PLAN cut lines (MUST â‰ˆ 14:45, SHOULD â‰ˆ 15:50, STRETCH after).
 
@@ -101,14 +114,17 @@ Each is testable. Priority matches PLAN cut lines (MUST â‰ˆ 14:45, SHOULD â
 | FR-26 | STRETCH | `--llm-generate` with an agent repair loop for YAML. |
 | FR-27 | STRETCH | Post-deploy health-check stub (SRE theme). |
 | FR-28 | STRETCH | pnpm, yarn, poetry, uv support (needs DESIGN update first). |
+| FR-29 | SHOULD | `--deploy` (default OFF, Next.js only): the Next.js template adds a `deploy` job (`if: github.event_name == 'push' && github.ref == 'refs/heads/<default>'`, `needs` the CI jobs, `permissions: contents: read, pages: write, id-token: write`, `environment: github-pages` with `url: ${{ steps.deployment.outputs.page_url }}`, `concurrency: group pages, cancel-in-progress: false`; steps checkout, setup-node with npm cache, `npm ci`, build with `NEXT_PUBLIC_COMMIT_SHA=${{ github.sha }}` and a generated `NEXT_PUBLIC_BUILD_TIME`, configure-pages, upload-pages-artifact `out`, deploy-pages; actions pinned to current majors like the other templates). The workflow triggers include `push` to the default branch. The graph shows `deploy` as a distinct CD stage; the PR body names the Pages URL. Other stacks print "CD not supported for this stack yet, running CI only". Without the flag, the profile, spec, `ci.yml`, graph and PR body are byte-identical to today (existing goldens unchanged). |
+| FR-30 | SHOULD | `--auto-merge` (default OFF; requires `--deploy`, else exit 2): after green CI, merge only if all checks are green, guards passed, no NEEDS_HUMAN, the PR is mergeable and its base is the default branch; otherwise print the failing condition and exit 3. Ask "Merge and deploy? [y/N]" unless `--yes`. Merge only via `gh pr merge <n> --squash --delete-branch`. Then find and watch the deploy run for the merge commit (bounded, see NFR-4), verify the live page shows the merge commit's short SHA in `#commit-sha` (poll ≤ 120 s), print the LIVE block, add the URL to the summary line and post it on the merged PR. A failed deploy prints the failing step's log excerpt and exits 3; deploy failures are not healed. |
+| FR-31 | SHOULD | `shipit deploy-status --repo PATH`: find the latest deploy run on the default branch, watch it, verify the live SHA (as FR-30) and print the LIVE block. Never merges, pushes or changes anything on GitHub. |
 
 ## 5. Non-functional requirements
 | ID | Pri | Requirement (measurable) |
 |---|---|---|
-| NFR-1 | MUST | Safety: ShipIt never pushes to the default branch or any non-`shipit/` branch (push guard in code; unit-tested for main, master, default, empty). Every change reaches the repo only through a PR. |
+| NFR-1 | MUST | Safety: ShipIt never pushes directly to the default branch or any non-`shipit/` branch (push guard in code; unit-tested for main, master, default, empty). Changes reach the default branch only through a green, guarded PR, merged by a human by default or automatically with `--auto-merge` (FR-30). |
 | NFR-2 | MUST | No secrets in logs, commits, PR text, prompts or `.shipit/`: `.env*` are never read; a redaction test with a planted token shows `***` everywhere. |
 | NFR-3 | MUST | Runtime agents have minimal tools: `pipeline-architect` = `skill` only; `ci-fixer` = `view grep glob skill`, with shell/write denied and `.env*` read denied. `grep -rE "allow-all\|yolo\|allow-all-tools" src/` returns nothing. |
-| NFR-4 | MUST | All loops are bounded: heal â‰¤ 3, planner retry = 1, run discovery â‰¤ 120 s, run watch â‰¤ 15 min, Copilot call timeout â‰¤ 180 s. |
+| NFR-4 | MUST | All loops are bounded: heal â‰¤ 3, planner retry = 1, run discovery â‰¤ 120 s, run watch â‰¤ 15 min, deploy run discovery <= 120 s, deploy watch <= 15 min, live-page poll <= 120 s, Copilot call timeout â‰¤ 180 s. |
 | NFR-5 | MUST | Runs on Windows 11 (PowerShell) with Python â‰¥ 3.11 and only the runtime dependencies pydantic, jinja2, pyyaml, rich. ShipIt itself is Python only. Linux: SHOULD (see Q2). |
 | NFR-6 | SHOULD | Time: on the demo repos, ShipIt-controlled time from start to PR opened â‰¤ 60 s (excluding the confirmation prompt); each heal attempt â‰¤ 60 s of ShipIt time (excluding Actions wait). Target time to green â‰¤ 8 min (depends on the Actions queue, so reported, not enforced). |
 | NFR-7 | SHOULD | Token budget: planner payload â‰¤ 1,500 est. tokens; fixer payload â‰¤ 6,000 est. tokens; Copilot billed input â‰¤ 20k per planner call. |
@@ -117,7 +133,7 @@ Each is testable. Priority matches PLAN cut lines (MUST â‰ˆ 14:45, SHOULD â
 | NFR-10 | MUST | The unit suite runs in < 10 s with no network and no Copilot (all external commands via a fake runner). |
 
 ## 6. Interfaces (contract)
-**Commands:** `shipit [run] [--repo PATH] [--dry-run] [--offline-agent] [--no-heal] [--max-heal N] [--no-watch] [--yes] [--stack python|node] [--base BRANCH] [--plan-model M] [--fix-model M] [--verbose] [--no-color]`; `shipit detect [--repo PATH]` (MUST); `shipit doctor` (SHOULD); `shipit --version`. Flag semantics: DESIGN Â§10.1.
+**Commands:** `shipit [run] [--repo PATH] [--dry-run] [--offline-agent] [--no-heal] [--max-heal N] [--no-watch] [--yes] [--stack python|node] [--base BRANCH] [--plan-model M] [--fix-model M] [--verbose] [--no-color]`; `run` also accepts `--deploy` and `--auto-merge` (SHOULD, default OFF; `--auto-merge` requires `--deploy`); `shipit detect [--repo PATH]` (MUST); `shipit doctor` (SHOULD); `shipit deploy-status [--repo PATH]` (SHOULD); `shipit --version`. Flag semantics: DESIGN Â§10.1.
 
 **Exit codes:** `0` success (PR opened and, if watched, green; dry-run ok; existing PR found) Â· `1` error Â· `2` preflight failed Â· `3` CI still red / NEEDS_HUMAN (diagnosis posted) Â· `4` unsupported repo Â· `130` aborted by the user.
 
@@ -126,7 +142,7 @@ Each is testable. Priority matches PLAN cut lines (MUST â‰ˆ 14:45, SHOULD â
 **Schemas:** `shipit.profile/v1` and `shipit.pipeline/v1`, defined in DESIGN Â§4 (not copied here).
 
 ## 7. Out of scope
-Monorepos; private registries; creating secrets or cloud credentials (only list names); production deploys; merging PRs; pushing to the default branch; stacks other than Python (pip) and Next.js/Node (npm) in the MUST/SHOULD scope; editing application source (flag only).
+Monorepos; private registries; creating secrets or cloud credentials (only list names); production deploys beyond GitHub Pages (FR-29..31); merging PRs except with `--auto-merge` (FR-30); pushing directly to the default branch; healing deploy failures; CD for Python; stacks other than Python (pip) and Next.js/Node (npm) in the MUST/SHOULD scope; editing application source (flag only).
 
 ## 8. Demo acceptance
 Repos (personal, public, dummy code): `demo-py-fastapi`, `demo-next-app`, `demo-py-broken` (DESIGN Â§13).
@@ -148,7 +164,7 @@ Repos (personal, public, dummy code): `demo-py-fastapi`, `demo-next-app`, `demo-
 - [ ] Submitted before 16:30.
 
 ## 10. Traceability matrix
-Squads (build-time ownership; agents in `.squad/team.md`): **Pipeline** = stack-analyst, pipeline-architect, ci-engineer Â· **Ship & Heal** = shipper, ci-fixer Â· **Quality** = test-engineer, code-reviewer. `ci-lead` coordinates all three; `scribe` documents. M# = DESIGN Â§12 manual checklist item (1 doctor, 2 dry-run py, 3 dry-run next, 4 offline dry-run, 5 real py, 6 real next, 7 real broken, 8 `--max-heal 0`, 9 forbidden fix, 10 no-allow-all grep, 11 demo reset).
+Squads (build-time ownership; agents in `.squad/team.md`): **Pipeline** = stack-analyst, pipeline-architect, ci-engineer Â· **Ship & Heal** = shipper, ci-fixer Â· **Quality** = test-engineer, code-reviewer. `ci-lead` coordinates all three; `scribe` documents. M# = DESIGN Â§12 manual checklist item (1 doctor, 2 dry-run py, 3 dry-run next, 4 offline dry-run, 5 real py, 6 real next, 7 real broken, 8 `--max-heal 0`, 9 forbidden fix, 10 no-allow-all grep, 11 demo reset, 12 live CD run on `demo-next-app`: PR, green CI, auto-merge, deploy, LIVE URL shows the merge SHA).
 
 | Req | Story | Module (DESIGN Â§3) | Test | Squad |
 |---|---|---|---|---|
@@ -175,6 +191,9 @@ Squads (build-time ownership; agents in `.squad/team.md`): **Pipeline** = stack-
 | FR-21 | US5 | cli, ui | `test_summary_line`, M7 | Quality |
 | FR-22 | US5 | rules_fixer | `test_rules_fixer_modulenotfound` | Ship & Heal |
 | FR-23 | US3 | visualiser | manual check (Playwright screenshot of `.shipit/pipeline.html`) | Quality |
+| FR-29 | US9 AC1-2 | generator, rules_planner, visualiser, shipper, cli | `test_us9_ac1_node_deploy_golden`, `test_us9_ac1_no_deploy_equals_current_golden`, `test_us9_ac1_deploy_stage_in_graph`, `test_us9_ac2_python_deploy_ci_only`, actionlint on golden, M12 | Pipeline |
+| FR-30 | US9 AC3-8 | cli, shipper, watcher | `test_us9_ac3_auto_merge_requires_deploy`, `test_us9_ac5_each_failed_condition_blocks_merge`, `test_us9_ac4_merge_squash_via_pr`, `test_us9_ac6_deploy_run_lookup`, `test_us9_ac6_sha_verify_timeout`, `test_us9_ac6_live_block_format`, `test_us9_ac8_deploy_fail_exit3`, M12 | Ship & Heal |
+| FR-31 | US9 AC9 | cli, watcher | `test_us9_ac9_deploy_status_never_merges`, M12 | Ship & Heal |
 | FR-24 to FR-28 | n/a | n/a | manual check when built | Pipeline (24, 25, 26, 28), Ship & Heal (27) |
 | NFR-1 | US1 AC3, US5 AC4 | guards, shipper | `test_nfr1_push_guard_refuses_main`, M5-M7 | Ship & Heal |
 | NFR-2 | US5 | guards, runner | `test_nfr2_redaction_planted_token` | Quality |

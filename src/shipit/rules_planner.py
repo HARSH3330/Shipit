@@ -15,6 +15,7 @@ from shipit.models import (
     Spec,
     Stage,
     Triggers,
+    cd_supported,
     graph_errors,
 )
 
@@ -51,7 +52,18 @@ def _describe(kind: str, cmd: str) -> str:
     return f"{label}: {cmd}"[:120]
 
 
-def rules_plan(profile: Profile, *, healthcheck: bool = False) -> tuple[Spec, PRText]:
+def add_deploy_stage(stages: list[Stage], profile: Profile, deploy: bool) -> None:
+    """FR-29: append the CD stage after every CI check; Next.js only, others stay CI-only."""
+    ci_ids = [s.id for s in stages if s.id in ("lint", "typecheck", "test", "build")]
+    if (deploy and cd_supported(profile.stack, profile.framework) and "build" in ci_ids
+            and not any(s.id == "deploy" for s in stages)):
+        stages.append(Stage(id="deploy", name="Deploy", kind="deploy", needs=ci_ids, cd=True,
+                            commands=[profile.commands.build or ""],
+                            description="CD: deploy to GitHub Pages after merge"))
+
+
+def rules_plan(profile: Profile, *, healthcheck: bool = False,
+               deploy: bool = False) -> tuple[Spec, PRText]:
     """Never raises for a supported profile; SpecError only if no stage can be built.
 
     healthcheck=True opts in to the commented-out health-check stub stage (FR-27).
@@ -75,6 +87,7 @@ def rules_plan(profile: Profile, *, healthcheck: bool = False) -> tuple[Spec, PR
         stages.append(Stage(id="healthcheck", name="Health check (stub)", kind="healthcheck",
                             needs=[s.id for s in stages], commands=[HEALTH_CMD],
                             description="Post-deploy health check placeholder (commented out)"))
+    add_deploy_stage(stages, profile, deploy)
     if not stages:
         raise SpecError("Profile has no lint/test/build commands to plan.",
                         hint="Add a lint, test or build script and re-run detection.")
@@ -108,6 +121,8 @@ def _rationale(profile: Profile, stages: list[Stage], versions: list[str]) -> st
         parts.append("build only runs when the checks pass")
     if "docker" in ids:
         parts.append("the Docker image builds last")
+    if "deploy" in ids:
+        parts.append("deploy to GitHub Pages runs only on push to the default branch")
     if profile.stack == "python":
         src = "from the detected version" if profile.language.version else "as the default"
         parts.append(f"tests run on {' and '.join(versions)} {src}")

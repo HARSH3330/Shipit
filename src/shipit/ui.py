@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TextIO
 
@@ -32,12 +32,13 @@ def format_duration(seconds: float) -> str:
 
 
 def summary_line(elapsed_s: float, auto_fixes: int, pr_number: int | None, green: bool,
-                 sep: str = "·") -> str:
-    """FR-21: time to green (or of failure), auto-fix count, PR number, main untouched."""
+                 sep: str = "·", live_url: str | None = None) -> str:
+    """FR-21: time to green (or of failure), auto-fix count, PR number, main untouched.
+    FR-30: after an auto-merge, the LIVE url replaces "main untouched"."""
     label = "time to green" if green else "time of failure"
     pr = f"PR #{pr_number}" if pr_number is not None else "no PR"
-    parts = [f"{label} {format_duration(elapsed_s)}", f"auto-fixes {auto_fixes}", pr,
-             "main untouched"]
+    tail = f"LIVE {live_url}" if live_url else "main untouched"
+    parts = [f"{label} {format_duration(elapsed_s)}", f"auto-fixes {auto_fixes}", pr, tail]
     return f" {sep} ".join(parts)
 
 
@@ -138,8 +139,24 @@ class UI:
             self._print(f"{key:<10}{value}")
 
     def final_summary(self, elapsed_s: float, auto_fixes: int, pr_number: int | None,
-                      green: bool) -> str:
+                      green: bool, live_url: str | None = None) -> str:
         text = "Summary   " + summary_line(elapsed_s, auto_fixes, pr_number, green,
-                                           sep=self.glyphs["dot"])
+                                           sep=self.glyphs["dot"], live_url=live_url)
         self._print(text, "bold green" if green else "bold red")
         return text
+
+    @contextmanager
+    def status(self, text: str) -> Iterator[Callable[[str], None]]:
+        """Spinner with live text on a TTY; plain lines (on change only) without one."""
+        if self.fancy:
+            with self.console.status(text) as st:
+                yield lambda msg: st.update(mask(msg))
+            return
+        last: list[str] = []
+
+        def update(msg: str) -> None:
+            key = msg.rsplit(" (", 1)[0]  # drop the elapsed suffix so polls do not spam
+            if not last or last[-1] != key:
+                last.append(key)
+                self._print(f"  {msg}")
+        yield update

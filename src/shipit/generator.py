@@ -8,7 +8,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from shipit.errors import GenerationError
-from shipit.models import Profile, Spec
+from shipit.models import Profile, Spec, cd_supported
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 WORKFLOW_DIR = ".github/workflows"
@@ -20,6 +20,9 @@ ACTIONS = {
     "setup_python": "actions/setup-python@v5",
     "setup_node": "actions/setup-node@v4",
     "cache": "actions/cache@v4",
+    "configure_pages": "actions/configure-pages@v5",
+    "upload_pages": "actions/upload-pages-artifact@v3",
+    "deploy_pages": "actions/deploy-pages@v4",
 }
 
 _PLAIN_RE = re.compile(r"^[A-Za-z0-9_./][A-Za-z0-9_./ =+@:${}()*-]*$")
@@ -84,19 +87,24 @@ def _versions(spec: Spec, profile: Profile) -> list[str]:
     return list(spec.runtime.language_versions)
 
 
-def render_workflow(spec: Spec, profile: Profile) -> str:
-    """Render the workflow text; the same spec and profile give identical bytes (FR-8, NFR-8)."""
+def render_workflow(spec: Spec, profile: Profile, *, deploy: bool | None = None) -> str:
+    """Render the workflow text; the same spec and profile give identical bytes (FR-8, NFR-8).
+
+    CD stages (FR-29) are rendered when deploy is True or None (follow the spec) and the stack
+    supports it; deploy=False or an unsupported stack drops them, leaving CI-only output."""
     rt = spec.runtime
     if rt.stack not in ("python", "node") or rt.package_manager not in ("pip", "npm"):
         raise GenerationError(
             f"unsupported stack/package manager: {rt.stack}/{rt.package_manager}",
             hint="ShipIt supports Python (pip) and Node (npm) projects.",
         )
+    with_cd = deploy is not False and cd_supported(rt.stack, profile.framework)
+    stages = [s for s in spec.stages if with_cd or not s.cd]
     try:
         return _env().get_template("ci.yml.j2").render(
             spec=spec,
             profile=profile,
-            stages=spec.stages,
+            stages=stages,
             versions=_versions(spec, profile),
             matrix_key="python-version" if rt.stack == "python" else "node-version",
             dependency_files=profile.dependency_files if rt.stack == "python" else [],

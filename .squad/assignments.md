@@ -55,3 +55,17 @@ Note: `ci-fixer` and `pipeline-architect` are runtime, read-only agents; they ow
 - Live E2E (docs/E2E-REPORT.md, docs/e2e-*.txt): PR + run discovery + give-up comment verified on 3 private demo repos; idempotency verified. **BLOCKED: GitHub-hosted runners are disabled by enterprise policy, every job failed in ~3 s with no steps.** Green CI and ci-fixer healing are UNVERIFIED live. Needs: enterprise admin, a self-hosted runner, or an allowed repo/org (docs/REHEARSAL.md).
 - Docs: DONE README.md, docs/DEMO.md, docs/REHEARSAL.md, demo/README.md, demo/reset.ps1 (preview verified; `-Confirm` not run).
 - Open / human: (1) unblock runners and re-run the live E2E; (2) screen-recorded backup video (manual, steps in docs/DEMO.md); (3) run `demo\reset.ps1 -Confirm` before a live demo; (4) `gh auth setup-git` for push credentials.
+
+## Wave 5: CD (feat/cd-pages)
+Status as of 2026-12-01 (scribe). Spec: SPEC US9, FR-29..31, NFR-1, NFR-4. Live CD is NOT verified; nothing below is marked DONE unless reviewed.
+| Lane | Task | Owner | Status |
+|---|---|---|---|
+| A | Option B (demo page shows `#commit-sha`) | ci-engineer | IN PROGRESS |
+| B | Demo fixture (`demo-next-app` CD-ready) | stack-analyst, test-engineer | IN PROGRESS |
+| C | Deploy job template + graph CD stage + goldens | ci-engineer, pipeline-lead | IN PROGRESS |
+| D | `src/shipit/deploy.py` (check_merge_conditions, merge_pr, find_deploy_run, watch_deploy_run, verify_live_sha, format_live_block) | shipper | IN PROGRESS |
+| E | CLI wiring: `--deploy`, `--auto-merge`, `deploy-status`, exit codes | ci-engineer | IN PROGRESS |
+| F | Docs: README "CI + CD", docs/DEMO.md, docs/DESIGN.md section 18 | scribe | DONE (docs only) |
+| G | Review against SPEC US9 | code-reviewer | PENDING (blocks next wave on Critical/High) |
+| H | Live test M12 on `demo-next-app` | shipper | BLOCKED on human approval |
+SPEC: FR-29 pending, FR-30 pending, FR-31 pending, NFR-1 pending, NFR-4 pending (docs written; code unreviewed)

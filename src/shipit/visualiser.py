@@ -59,19 +59,29 @@ def to_mermaid(spec: Spec) -> str:
     stage_levels(spec)
     lines = ["flowchart LR"]
     for s in spec.stages:
-        lines.append(f'  {_node_id(s.id)}["{_mm(s.name)}<br/>{_mm(s.commands[0])}"]')
+        label = _mm(f"CD: {s.id}") if s.cd else _mm(s.name)
+        lines.append(f'  {_node_id(s.id)}["{label}<br/>{_mm(s.commands[0])}"]')
     for s in spec.stages:
         for n in s.needs:
             lines.append(f"  {_node_id(n)} --> {_node_id(s.id)}")
+    cd_nodes = [_node_id(s.id) for s in spec.stages if s.cd]
+    if cd_nodes:
+        lines.append("  classDef cd fill:#fff8c5,stroke:#bf8700,stroke-width:2px")
+        lines.append(f"  class {','.join(cd_nodes)} cd")
     return "\n".join(lines)
+
+
+def _label(stage) -> str:
+    return f"CD: {stage.id}" if stage.cd else stage.id
 
 
 def render_text(spec: Spec) -> str:
     """Plain ASCII diagram: layers left to right, then one line per dependency."""
     layers = stage_levels(spec)
+    by_id = {s.id: s for s in spec.stages}
     out = []
     for i, layer in enumerate(layers, 1):
-        out.append(f"Layer {i}: " + "  ".join(f"[{s}]" for s in layer))
+        out.append(f"Layer {i}: " + "  ".join(f"[{_label(by_id[s])}]" for s in layer))
     edges = [f"{n} -> {s.id}" for s in spec.stages for n in s.needs]
     out.append("Dependencies: " + (", ".join(edges) if edges else "none (all stages run in parallel)"))
     return "\n".join(out)
@@ -86,7 +96,7 @@ def render_terminal(spec: Spec) -> RenderableType:
         body.append(f"Layer {i}\n", style="bold")
         for sid in layer:
             st = by_id[sid]
-            body.append(f"  [{sid}]", style="cyan")
+            body.append(f"  [{_label(st)}]", style="bold magenta" if st.cd else "cyan")
             if st.needs:
                 body.append("  \u25c4\u2500\u2500 " + ", ".join(st.needs), style="yellow")
             body.append(f"  {st.commands[0]}\n", style="dim")
@@ -139,9 +149,12 @@ def render_html(spec: Spec, profile: Profile) -> str:
                          'stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>')
     for s in spec.stages:
         x, y = pos[s.id]
+        fill, stroke, dash = (("#fff8c5", "#bf8700", ' stroke-dasharray="6 3"') if s.cd
+                              else ("#ddf4ff", "#0969da", ""))
+        heading = f"CD: {s.name}" if s.cd else s.name
         parts.append(
-            f'<g><rect x="{x}" y="{y}" width="{_W}" height="{_H}" rx="8" fill="#ddf4ff" stroke="#0969da"/>'
-            f'<text x="{x + 10}" y="{y + 22}" font-weight="bold">{html.escape(s.name)}</text>'
+            f'<g><rect x="{x}" y="{y}" width="{_W}" height="{_H}" rx="8" fill="{fill}" stroke="{stroke}"{dash}/>'
+            f'<text x="{x + 10}" y="{y + 22}" font-weight="bold">{html.escape(heading)}</text>'
             f'<text x="{x + 10}" y="{y + 42}" font-size="11" fill="#57606a">'
             f'{html.escape(s.commands[0][:30])}</text></g>')
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '

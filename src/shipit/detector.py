@@ -180,7 +180,7 @@ def _python_tools(repo: Path, files: list[str]) -> tuple[set[str], list[str]]:
 
 def _python_commands(names: set[str]) -> dict[str, str | None]:
     lint = "ruff check ." if "ruff" in names else ("flake8" if "flake8" in names else None)
-    return {"lint": lint, "test": "pytest -q" if "pytest" in names else None,
+    return {"lint": lint, "test": "python -m pytest -q" if "pytest" in names else None,
             "typecheck": "mypy ." if "mypy" in names else None, "build": None}
 
 

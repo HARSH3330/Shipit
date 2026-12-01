@@ -1588,3 +1588,33 @@ Rules: commit every 30 min; if a slot overruns by 15 min, cut *within* the slot 
 **FR-25 Copilot CLI plugin.** `plugin/` follows the spike layout: `plugin/.claude-plugin/plugin.json` (name, description, version), `plugin/agents/` and `plugin/skills/`. Only the two runtime agents (`pipeline-architect`, `ci-fixer`) and two skills (`python-ci`, `node-ci`) are shipped, as byte-identical copies of `.github/`. `tests/test_plugin.py` fails when a copy drifts, so `.github/` stays the single source of truth.
 
 **FR-27 health-check stub.** Optional stage kind `healthcheck` (never planned by default; `rules_plan(profile, healthcheck=True)` opts in). It needs every other stage and carries the fixed placeholder command `HEALTH_CMD` (`echo healthcheck-stub`). The template renders it as a fully commented-out job, so the workflow is unchanged functionally, there are no network calls at generation or run time, and a team enables it by uncommenting and replacing the placeholder step with a real probe against their own URL. No profile field is added (keeps the profile size budget).
+
+## 18. CD: deploy job, guarded auto-merge, live URL (FR-29, FR-30, FR-31, NFR-1, NFR-4)
+Status: designed per SPEC US9; live verification pending (see `docs/LIVE-RESULTS.md`). Default OFF: without `--deploy`, profile, spec, `ci.yml`, graph and PR body are byte-identical to today.
+
+**Deploy job (template, Next.js only).** `--deploy` makes `rules_plan` add a `deploy` stage (kind CD) that `needs` every CI stage; the visualiser draws it as a separate "CD" stage and the PR body says "After merge, this deploys to <pages url>". The Next.js template renders a `deploy` job: `if: github.event_name == 'push' && github.ref == 'refs/heads/<default>'` (never on PRs), `permissions: contents: read, pages: write, id-token: write`, `environment: github-pages` with `url: ${{ steps.deployment.outputs.page_url }}`, `concurrency: group pages, cancel-in-progress: false`. Steps: checkout, setup-node (npm cache), `npm ci`, build with `NEXT_PUBLIC_COMMIT_SHA=${{ github.sha }}` and a generated `NEXT_PUBLIC_BUILD_TIME`, configure-pages, upload-pages-artifact (`out`), deploy-pages. Workflow triggers include `push` to the default branch. Other stacks print "CD not supported for this stack yet, running CI only". The page must render the SHA in an element with id `commit-sha`. The repo needs Pages enabled with source GitHub Actions (ShipIt does not enable it).
+
+**`src/shipit/deploy.py` (all `gh` calls through `Runner`, argv lists).**
+| Function | Purpose |
+|---|---|
+| `check_merge_conditions(pr, checks, guards, needs_human, default_branch)` | Pure. Returns the list of failed conditions: checks not all green, guards failed, NEEDS_HUMAN set, PR not mergeable, base != default branch. Empty list means mergeable. |
+| `merge_pr(number)` | Only merge path: `gh pr merge <n> --squash --delete-branch`; returns the merge commit SHA. Never pushes. |
+| `find_deploy_run(sha)` | Polls (<= 120 s) for the run on the default branch whose head SHA is the merge commit. |
+| `watch_deploy_run(run_id)` | Watches with spinner and elapsed time (<= 15 min); on failure returns the failing step's log excerpt (redacted). |
+| `verify_live_sha(url, short_sha)` | Polls the Pages URL (<= 120 s) until `#commit-sha` contains the short SHA; returns found or not. |
+| `format_live_block(url, short_sha, deploy_s, total_s)` | Returns `LIVE: <url>` and `   commit <short sha> . deploy <Xs> . total <Ym Zs>` (with the rocket and middle-dot characters from SPEC AC6). |
+
+**Flow (`shipit run --deploy --auto-merge`; `shipit deploy-status` enters at DEPLOY_FIND).**
+```
+PR_OPEN -> CI_WATCH -> (green) CONDITIONS -> (all true) CONFIRM -> MERGE -> DEPLOY_FIND -> DEPLOY_WATCH -> VERIFY_SHA -> LIVE
+                |            |                    |  n -> exit 130                          |               |             |
+         red: heal (<=3)   condition false:     (--yes skips)                          not found/fail   run failed    SHA late: URL +
+         then exit 3       print it, exit 3                                            exit 3 / timeout exit 3 + excerpt "CDN still updating", exit 0
+```
+After LIVE: the URL is added to the summary line and posted as a comment on the merged PR. `deploy-status` does DEPLOY_FIND (latest deploy run on the default branch) -> DEPLOY_WATCH -> VERIFY_SHA -> LIVE and never merges, pushes or writes to GitHub (the PR comment is skipped).
+
+**Exit codes.** 0 live (or CDN still updating); 2 `--auto-merge` without `--deploy` (before any change); 3 a merge condition failed (nothing merged, condition printed), deploy run not found or failed (excerpt printed), or CI red; 130 declined at "Merge and deploy? [y/N]".
+
+**Bounds (NFR-4).** Deploy run discovery <= 120 s, deploy watch <= 15 min, live-page poll <= 120 s; heal stays <= 3 and never applies to deploy failures. **Safety (NFR-1).** The push guard is unchanged; the default branch changes only by the squash merge of a green, guarded PR (human by default, ShipIt only with `--auto-merge`). The merge uses the PR number from the run state, never a branch name.
+
+**Tests.** `test_us9_ac1_*`, `test_us9_ac2_python_deploy_ci_only`, `test_us9_ac3_*` to `test_us9_ac9_*` (SPEC traceability); manual check M12.

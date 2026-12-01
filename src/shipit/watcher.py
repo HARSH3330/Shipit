@@ -284,9 +284,10 @@ def heal(ctx: HealContext, runner: Runner, client: CopilotClient | None, ui=None
             ui.info(msg)
 
     def outcome(green: bool, reason: str = "", needs_human: bool = False,
-                infra_cause: str = "") -> HealOutcome:
+                infra_cause: str = "", guard_rejected: bool = False) -> HealOutcome:
         return HealOutcome(green=green, attempts=len(fixes), fixes=fixes,
                            last_diagnosis=diagnosis, run_url=run.url, needs_human=needs_human,
+                           guard_rejected=guard_rejected,
                            reason=reason, log_excerpt=log[-3000:], infra_cause=infra_cause)
 
     if run.conclusion == "success":
@@ -342,7 +343,8 @@ def heal(ctx: HealContext, runner: Runner, client: CopilotClient | None, ui=None
                 why = "; ".join(f"{p}: {r}" for p, r in verdict.rejected) or "no allowed fix"
                 if diagnosis.touches_app_code or verdict.touches_app_code:
                     why = "application code change needed. " + why
-                return outcome(False, why, needs_human=True)
+                return outcome(False, why, needs_human=True,
+                               guard_rejected=bool(verdict.rejected))
 
             originals = _apply(ctx.repo, verdict.allowed)
             files = list(verdict.allowed)

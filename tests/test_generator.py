@@ -1,12 +1,26 @@
 """Generator tests (SPEC FR-8, NFR-8)."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import yaml
 
+from shipit import visualiser
 from shipit.generator import render_workflow, workflow_path, write_workflow
-from shipit.models import HEALTH_CMD, Profile, Spec, Stage
+from shipit.models import (
+    HEALTH_CMD,
+    Profile,
+    PRText,
+    Spec,
+    Stage,
+    cd_supported,
+    pages_url,
+    semantic_errors,
+)
+from shipit.rules_planner import add_deploy_stage, rules_plan
+from shipit.shipper import build_pr_body
 
 GOLDEN = Path(__file__).parent / "golden"
 
@@ -14,7 +28,7 @@ PY_PROFILE = {
     "repo_name": "demo", "stack": "python", "language": {"name": "python", "version": "3.11"},
     "package_manager": "pip", "dependency_files": ["requirements.txt", "requirements-dev.txt"],
     "install_cmd": "python -m pip install -r requirements.txt -r requirements-dev.txt",
-    "commands": {"lint": "ruff check .", "test": "pytest -q"}, "has_dockerfile": True,
+    "commands": {"lint": "ruff check .", "test": "python -m pytest -q"}, "has_dockerfile": True,
 }
 PY_SPEC = {
     "triggers": {"push_branches": ["main"], "pull_request_branches": ["main"]},
@@ -23,7 +37,7 @@ PY_SPEC = {
                 "install_cmd": PY_PROFILE["install_cmd"]},
     "stages": [
         {"id": "lint", "name": "Lint", "kind": "lint", "commands": ["ruff check ."]},
-        {"id": "test", "name": "Test", "kind": "test", "matrix": True, "commands": ["pytest -q"]},
+        {"id": "test", "name": "Test", "kind": "test", "matrix": True, "commands": ["python -m pytest -q"]},
         {"id": "docker", "name": "Docker", "kind": "docker", "needs": ["lint", "test"],
          "commands": ["docker build -t shipit-ci:test ."]},
     ],
@@ -128,3 +142,57 @@ def test_fr8_node_without_lockfile_omits_cache():
     text = render_workflow(spec, profile)
     assert "cache: npm" not in text and "node-version: " in text
     assert "cache: npm" in render_workflow(*node())
+
+
+def node_deploy() -> tuple[Spec, Profile]:
+    spec, profile = node()
+    add_deploy_stage(spec.stages, profile, True)
+    return spec, profile
+
+
+def test_us9_ac1_node_deploy_golden():
+    text = render_workflow(*node_deploy())
+    assert text == (GOLDEN / "ci.node.deploy.yml").read_text(encoding="utf-8")
+    doc = yaml.safe_load(text)
+    job = doc["jobs"]["deploy"]
+    assert job["needs"] == ["lint", "test", "build"]
+    assert job["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    assert job["concurrency"] == {"group": "pages", "cancel-in-progress": False}
+    assert doc[True]["push"]["branches"] == ["main"] and "pull_request" in doc[True]
+    actionlint = shutil.which("actionlint")
+    assert actionlint, "actionlint must be installed"
+    res = subprocess.run([actionlint, str(GOLDEN / "ci.node.deploy.yml")],
+                         check=False, capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_us9_ac1_no_deploy_equals_current_golden():
+    spec, profile = node_deploy()
+    assert render_workflow(spec, profile, deploy=False) == (GOLDEN / "ci.node.yml").read_text(
+        encoding="utf-8")
+    assert rules_plan(Profile.model_validate(NODE_PROFILE)) == rules_plan(
+        Profile.model_validate(NODE_PROFILE), deploy=False)
+
+
+def test_us9_ac1_deploy_stage_in_graph():
+    spec, profile = node_deploy()
+    assert [s.id for s in spec.stages][-1] == "deploy" and spec.stages[-1].cd
+    assert semantic_errors(spec, profile) == []
+    assert visualiser.stage_levels(spec)[-1] == ["deploy"]
+    mermaid = visualiser.to_mermaid(spec)
+    assert "CD: deploy" in mermaid and "classDef cd" in mermaid and "class n_deploy cd" in mermaid
+    assert "CD: deploy" in visualiser.render_text(spec)
+    assert "CD: deploy" in visualiser.render_html(spec, profile)
+    pr = PRText(title="t", summary="s", commit_subject="c")
+    body = build_pr_body(profile, spec, pr, mermaid, deploy=True,
+                         pages_url=pages_url("Octo", "web"))
+    assert "After merge, this deploys to https://octo.github.io/web/" in body
+    assert "After merge" not in build_pr_body(profile, spec, pr, mermaid,
+                                              pages_url="https://x/")
+
+
+def test_us9_ac2_python_deploy_ci_only():
+    spec, profile = py()
+    assert not cd_supported("python")
+    assert rules_plan(profile, deploy=True) == rules_plan(profile)
+    assert render_workflow(spec, profile, deploy=True) == render_workflow(spec, profile)

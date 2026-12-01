@@ -129,3 +129,19 @@ state.json timings: `ship_done_s` 41.83, `time_to_green_s` 124.54.
 
 Matches SPEC US5-AC1 / DEMO acceptance for demo-py-broken: red `ModuleNotFoundError: yaml` -> ci-fixer diagnosis -> guard-approved
 `requirements.txt` fix -> push to same `shipit/` branch -> green within 3 attempts (target 1: met) -> 2 commits -> "auto-fixes 1".
+
+## Step 7: CD live run on demo-next-app (14:10:56-14:15:24)
+Command: `shipit run --repo ..\demo-repos\demo-next-app --deploy --auto-merge --yes --no-color` (console: `docs/live-cd-next.txt`). Exit 0, wall 273 s.
+`Summary   time to green 4 m 28 s - auto-fixes 0 - PR #1 - LIVE https://harsh3330.github.io/demo-next-app/`
+
+| What | Value |
+|---|---|
+| Fixture | demo-next-app main `af36f21` (static export, `#commit-sha`); Pages enabled, source = GitHub Actions |
+| PR | https://github.com/HARSH3330/demo-next-app/pull/1 (MERGED via `gh pr merge --squash`; 1 PR comment with LIVE URL) |
+| CI run | 46609295595 success (PR run; `deploy` skipped on PR) |
+| Merge commit on main | `b5394d0` (main = `b5394d04...`, reached only via the PR) |
+| Deploy run | 46609535087 success, 48 s |
+| Live page | `<element id="commit-sha">b5394d0</element>` + "Deployed by ShipIt" (curl check matches the merge commit) |
+| Timings | total 4m 25s (LIVE block), time to green 4m 28s, deploy 48 s |
+| Graph | Layer 3 `[CD: deploy]` shown as separate CD stage |
+Notes: `demo\reset.ps1` preview crashes on a repo with zero PRs (null `headRefName`); not run with -Confirm. demo-next-app was already clean before the run.

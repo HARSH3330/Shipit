@@ -1,0 +1,74 @@
+name: << spec.name|yq >>
+
+on:
+  push:
+    branches: [<< spec.triggers.push_branches|map('yq')|join(', ') >>]
+  pull_request:
+    branches: [<< spec.triggers.pull_request_branches|map('yq')|join(', ') >>]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+<% for secret in spec.secrets_required %>
+# requires secret: << secret >>
+<% endfor %>
+
+jobs:
+<% for s in stages %>
+<% if s.kind == 'healthcheck' %>
+  # Post-deploy health check (stub, disabled). Uncomment and replace the step with a real probe.
+  # << s.id >>:
+  #   name: << s|job_name|yq >>
+  #   needs: [<< s.needs|join(', ') >>]
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 5
+  #   steps:
+  #     - name: Health check placeholder
+  #       run: << s.commands[0]|yq >>
+<% else %>
+  << s.id >>:
+    name: << s|job_name|yq >>
+<% if s.needs %>
+    needs: [<< s.needs|join(', ') >>]
+<% endif %>
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+<% if s.matrix %>
+    strategy:
+      fail-fast: false
+      matrix:
+        << matrix_key >>: [<< versions|map('yq_str')|join(', ') >>]
+<% endif %>
+    steps:
+      - uses: << actions.checkout >>
+<% if s.kind != 'docker' %>
+<% set version = ('${{ matrix.' ~ matrix_key ~ ' }}') if s.matrix else (versions[0]|yq_str) %>
+<% if spec.runtime.stack == 'python' %>
+<% include '_setup_python.yml.j2' %>
+<% else %>
+<% include '_setup_node.yml.j2' %>
+<% endif %>
+      - name: Install dependencies
+        run: << spec.runtime.install_cmd|yq >>
+<% if s.kind == 'build' and is_next %>
+      - uses: << actions.cache >>
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('<< lockfile >>') }}-${{ hashFiles('**/*.js', '**/*.jsx', '**/*.ts', '**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('<< lockfile >>') }}-
+<% endif %>
+<% endif %>
+<% for cmd in s.commands %>
+      - name: << cmd|yq >>
+        run: << cmd|yq >>
+<% endfor %>
+<% endif %>
+<% if not loop.last %>
+
+<% endif %>
+<% endfor %>

@@ -1,0 +1,6 @@
+      - uses: << actions.setup_node >>
+        with:
+          node-version: << version >>
+<% if profile.lockfile %>
+          cache: << spec.runtime.cache >>
+<% endif %>

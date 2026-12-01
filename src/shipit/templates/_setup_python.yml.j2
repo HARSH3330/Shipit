@@ -1,0 +1,10 @@
+      - uses: << actions.setup_python >>
+        with:
+          python-version: << version >>
+          cache: << spec.runtime.cache >>
+<% if dependency_files %>
+          cache-dependency-path: |
+<% for f in dependency_files %>
+            << f >>
+<% endfor %>
+<% endif %>

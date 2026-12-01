@@ -1,0 +1,45 @@
+### ⚠️ ShipIt could not get CI green after {{ attempts }} attempt(s)
+**Run:** {{ run_url or 'not available (no workflow run was found)' }}{% if d %}  ·  **Category:** `{{ d.category }}`  ·  **Confidence:** {{ d.confidence }}{% endif %}
+
+{% if infra_cause %}
+**Category:** `infrastructure` (not fixable by changing CI)
+**Cause reported by GitHub (job annotation):**
+> {{ infra_cause }}
+
+{% endif %}{% if reason %}
+**Why ShipIt stopped:** {{ reason }}
+
+{% endif %}
+{% if d %}
+**What failed:** {{ d.summary or 'unknown' }}
+**Likely root cause:** {{ d.root_cause or 'unknown' }}
+
+{% endif %}
+{% if needs_human and d and d.suggested_app_change %}
+**Needs a human — application code change suggested (not applied):**
+> {{ d.suggested_app_change }}
+
+{% elif needs_human %}
+**Needs a human:** ShipIt did not change application code.
+
+{% endif %}
+{% if fixes %}
+**Attempts**
+| # | Files changed | Result |
+|---|---|---|
+{% for f in fixes %}
+| {{ f.n }} | {{ f.files|join(', ') or '—' }} | {{ f.result }} |
+{% endfor %}
+
+{% endif %}
+{% if log_excerpt %}
+<details><summary>Failure log excerpt (redacted)</summary>
+
+````
+{{ log_excerpt }}
+````
+
+</details>
+
+{% endif %}
+_ShipIt stopped on purpose (max {{ max_attempts }} attempts). Nothing was pushed to `{{ default_branch }}`._

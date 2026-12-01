@@ -1,0 +1,19 @@
+{
+  "schema": "shipit.profile/v1",
+  "repo_name": "demo-py-fastapi",
+  "default_branch": "main",
+  "stack": "python",
+  "framework": "fastapi",
+  "language": {"name": "python", "version": "3.11", "version_source": ".python-version"},
+  "package_manager": "pip",
+  "lockfile": null,
+  "dependency_files": ["requirements.txt", "requirements-dev.txt"],
+  "install_cmd": "python -m pip install -r requirements.txt -r requirements-dev.txt",
+  "commands": {"lint": "ruff check .", "test": "pytest -q", "typecheck": null, "build": null},
+  "tools_detected": ["ruff", "pytest", "fastapi"],
+  "test_dirs": ["tests"],
+  "has_dockerfile": true,
+  "existing_workflows": [],
+  "required_secrets": [],
+  "warnings": []
+}

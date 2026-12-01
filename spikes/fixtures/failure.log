@@ -1,0 +1,10 @@
+test	Run pytest -q	2026-11-30T07:01:11Z ==================================== ERRORS ====================================
+test	Run pytest -q	2026-11-30T07:01:11Z ______________________ ERROR collecting tests/test_config.py ______________________
+test	Run pytest -q	2026-11-30T07:01:11Z tests/test_config.py:1: in <module>
+test	Run pytest -q	2026-11-30T07:01:11Z     from app.config import load
+test	Run pytest -q	2026-11-30T07:01:11Z app/config.py:1: in <module>
+test	Run pytest -q	2026-11-30T07:01:11Z     import yaml
+test	Run pytest -q	2026-11-30T07:01:11Z E   ModuleNotFoundError: No module named 'yaml'
+test	Run pytest -q	2026-11-30T07:01:11Z ERROR tests/test_config.py
+test	Run pytest -q	2026-11-30T07:01:11Z !!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!
+test	Run pytest -q	2026-11-30T07:01:11Z ##[error]Process completed with exit code 2.
